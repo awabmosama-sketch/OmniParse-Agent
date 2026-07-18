@@ -1,7 +1,8 @@
 ```markdown
 # 🤖 OmniParse Agent
 
-**OmniParse Agent** is an intelligent, multimodal pipeline engineered to route diverse file formats (PDF, DOCX, Images, Audio) to Gemini 3.5 for deep, context-aware analysis. Designed for developers who need robust data extraction, it automates the process of isolating contact info, technical sections, and project details from unstructured data.
+## 📝 Project Description
+OmniParse Agent is an intelligent multimodal pipeline that routes diverse file formats (PDF, DOCX, Images, Audio) to Gemini 3.5 for deep analysis. It features intent-based extraction to automatically isolate contact info, technical sections, and project details, streamlining document workflows with a security-first, modular design.
 
 ---
 
@@ -89,9 +90,11 @@ print(analysis["data"])
 ```text
 OmniParse-Agent/
 ├── main.py            # Core parsing logic & routing engine
+├── app.py             # Main entry point for the application
+├── make_audio.py      # Audio processing and synthesis modules
 ├── requirements.txt   # Dependencies list
 ├── .gitignore         # Keeps secrets (.env, secret.py) & venv/ secure
-└── README.md          # Documentation (Markdown)
+└── README.md          # Project documentation (Markdown)
 
 ```
 
