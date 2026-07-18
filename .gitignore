@@ -1,0 +1,16 @@
+# Python environment
+venv/
+__pycache__/
+*.pyc
+
+# Local system files
+.DS_Store
+Thumbs.db
+
+# API Keys and Environment files
+.env
+config.json
+secret.py
+
+# Temp files from your router
+temp/

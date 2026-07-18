@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Core Engine UI</title>
+    <style>
+        body { background: #0f0f11; color: #e4e4e7; font-family: monospace; padding: 20px; max-width: 900px; margin: 0 auto; }
+        h3 { margin: 0 0 15px 0; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 5px; }
+        .grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+        @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+        .panel { background: #18181b; border: 1px solid #27272a; border-radius: 4px; padding: 15px; }
+        .field { margin-bottom: 12px; }
+        label { display: block; font-size: 11px; color: #a1a1aa; margin-bottom: 4px; text-transform: uppercase; }
+        input[type="text"], select, input[type="file"] { width: 100%; background: #0f0f11; border: 1px solid #27272a; color: #fff; padding: 8px; border-radius: 4px; font-family: monospace; box-sizing: border-box; }
+        .file-box { border: 1px dashed #3f3f46; text-align: center; padding: 20px 10px; cursor: pointer; background: #0f0f11; border-radius: 4px; }
+        .file-box:hover { border-color: #3b82f6; }
+        .btn { width: 100%; background: #2563eb; color: #fff; border: none; padding: 10px; border-radius: 4px; cursor: pointer; font-family: monospace; font-weight: bold; margin-bottom: 8px; }
+        .btn:hover { background: #1d4ed8; }
+        .btn:disabled { background: #27272a; color: #71717a; cursor: not-allowed; }
+        .btn-stop { background: #dc2626; }
+        .btn-stop:hover { background: #b91c1c; }
+        #output { white-space: pre-wrap; word-break: break-all; color: #a7f3d0; line-height: 1.4; font-size: 12px; }
+        .err { color: #f87171 !important; }
+    </style>
+</head>
+<body>
+
+<h3>Data Transfer Layer Console</h3>
+<div class="grid">
+    <div class="panel">
+        <form id="runner">
+            <div class="field">
+                <label>File Source (Image, PDF, DOCX, CSV, HTML, MD)</label>
+                <div class="file-box" onclick="document.getElementById('file').click()">
+                    <span id="file-lbl">Select or Drop File Here</span>
+                    <input type="file" id="file" hidden>
+                </div>
+            </div>
+            <div class="field">
+                <label>Extraction Prompt</label>
+                <input type="text" id="query" value="Tell me what is in this document in detail">
+            </div>
+            <div class="field">
+                <label>Format Strategy</label>
+                <select id="channel">
+                    <option value="chat">Chat (Raw Text)</option>
+                    <option value="voice">Voice (Flattened/Cleaned)</option>
+                </select>
+            </div>
+            <button type="submit" class="btn" id="go">Run Pipeline</button>
+            <button type="button" class="btn btn-stop" id="stop-voice" style="display: none;">Stop Audio Output</button>
+        </form>
+    </div>
+
+    <div class="panel" style="min-height: 300px;">
+        <label id="status">Status: Idle</label>
+        <div id="output">System ready. Select a file asset and execute execution run parameters.</div>
+    </div>
+</div>
+
+<script>
+    const fileIn = document.getElementById('file');
+    const fileLbl = document.getElementById('file-lbl');
+    const form = document.getElementById('runner');
+    const out = document.getElementById('output');
+    const status = document.getElementById('status');
+    const go = document.getElementById('go');
+    const stopBtn = document.getElementById('stop-voice');
+
+    fileIn.onchange = () => {
+        if(fileIn.files.length) fileLbl.innerText = fileIn.files[0].name;
+    };
+
+    stopBtn.onclick = () => {
+        window.speechSynthesis.cancel();
+        stopBtn.style.display = 'none';
+    };
+
+    form.onsubmit = async (e) => {
+        e.preventDefault();
+        if(!fileIn.files.length) return alert('Select a target file asset first.');
+        
+        // Terminate any audio leftover from a previous execution run
+        window.speechSynthesis.cancel();
+        stopBtn.style.display = 'none';
+
+        go.disabled = true;
+        status.innerText = 'Status: Querying Gemini Runtime...';
+        out.className = '';
+        out.innerText = 'Streaming document structures...';
+
+        const channelVal = document.getElementById('channel').value;
+        const fd = new FormData();
+        fd.append('file', fileIn.files[0]);
+        fd.append('query', document.getElementById('query').value);
+        fd.append('channel', channelVal);
+
+        try {
+            const res = await fetch('/api/process', { method: 'POST', body: fd });
+            const data = await res.json();
+            if(!res.ok) throw new Error(data.detail || 'Execution error');
+            
+            const rawContent = typeof data.data === 'object' ? JSON.stringify(data.data, null, 2) : data.data;
+            
+            status.innerText = `Status: Success [Intent: ${data.intent}]`;
+            out.innerText = rawContent;
+
+            if (channelVal === 'voice') {
+                stopBtn.style.display = 'block';
+                const utterance = new SpeechSynthesisUtterance(rawContent);
+                utterance.rate = 1.0; 
+                
+                utterance.onend = () => stopBtn.style.display = 'none';
+                utterance.onerror = () => stopBtn.style.display = 'none';
+                
+                window.speechSynthesis.speak(utterance);
+            }
+        } catch (err) {
+            status.innerText = 'Status: Pipeline Failure';
+            out.className = 'err';
+            out.innerText = `[Error]: ${err.message}`;
+        } finally {
+            go.disabled = false;
+        }
+    };
+</script>
+</body>
+</html>
