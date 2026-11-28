@@ -1,0 +1,58 @@
+[project]
+name = "omniparse-agent"
+version = "0.2.0"
+description = "File-based, page-by-page document parsing router with automatic 3-tier parser escalation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # Web framework
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+    "python-multipart>=0.0.17,<1.0",
+    # Gemini / Google AI SDKs (existing multimodal path)
+    "google-genai>=1.0,<2.0",
+    "google-generativeai>=0.8.4,<1.0",
+    # Document parsing & manipulation
+    "pymupdf>=1.24,<2.0",
+    "mammoth>=1.8,<2.0",
+    "docling>=1.0,<3.0",
+    # Tier 1 OCR: LiteParse hosts the real OCRia-nano-1 CPU model pipeline
+    "liteparse>=2.21.4,<3.0",
+    # Data / tabular
+    "pandas>=2.2,<3.0",
+    "polars>=1.0,<2.0",
+    # Text / HTML / Markdown
+    "trafilatura>=1.12,<3.0",
+    "selectolax>=0.3.21,<1.0",
+    "mistune>=3.0.2,<4.0",
+    "charset-normalizer>=3.3.2,<4.0",
+    "ftfy>=6.2,<7.0",
+    # Imaging + demo sample generation
+    "pillow>=10.3,<12.0",
+    "reportlab>=4.2,<5.0",
+]
+
+[project.scripts]
+omniparse = "app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10.0",
+    "ruff>=0.8,<1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["app", "main", "parser_router"]
+
+[tool.ruff.lint]
+# FastAPI dependency injection uses File()/Form() defaults; async endpoints
+# here wrap small blocking file writes; cascade code intentionally catches
+# any parser failure so the next tier can take over.
+ignore = ["BLE001", "ASYNC230", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

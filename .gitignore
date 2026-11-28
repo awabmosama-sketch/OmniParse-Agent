@@ -1,7 +1,11 @@
-# Python environment
+# Python environments
 venv/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
 
 # Local system files
 .DS_Store
@@ -14,3 +18,6 @@ secret.py
 
 # Temp files from your router
 temp/
+
+# Generated demo PDFs (recreate with demo/generate_samples.py)
+demo/samples/*.pdf

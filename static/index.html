@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <title>Core Engine UI</title>
     <style>
-        body { background: #0f0f11; color: #e4e4e7; font-family: monospace; padding: 20px; max-width: 900px; margin: 0 auto; }
+        body { background: #0f0f11; color: #e4e4e7; font-family: monospace; padding: 20px; max-width: 1100px; margin: 0 auto; }
         h3 { margin: 0 0 15px 0; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 5px; }
         .grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
         @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
@@ -19,8 +19,22 @@
         .btn:disabled { background: #27272a; color: #71717a; cursor: not-allowed; }
         .btn-stop { background: #dc2626; }
         .btn-stop:hover { background: #b91c1c; }
-        #output { white-space: pre-wrap; word-break: break-all; color: #a7f3d0; line-height: 1.4; font-size: 12px; }
+        #output { white-space: pre-wrap; word-break: break-all; color: #a7f3d0; line-height: 1.4; font-size: 12px; margin-top: 15px; border-top: 1px solid #27272a; padding-top: 10px; }
         .err { color: #f87171 !important; }
+        .muted { color: #71717a; font-size: 10px; font-weight: normal; text-transform: none; }
+        #legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+        .chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: bold; border: 1px solid; }
+        .chip-pymupdf { color: #4ade80; border-color: #166534; background: #052e16; }
+        .chip-ocria { color: #60a5fa; border-color: #1e40af; background: #172554; }
+        .chip-marker, .chip-docling { color: #fb923c; border-color: #9a3412; background: #431407; }
+        .chip-gemini { color: #f87171; border-color: #991b1b; background: #450a0a; }
+        .chip-skipped { color: #a1a1aa; border-color: #3f3f46; background: #18181b; }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        th { text-align: left; color: #a1a1aa; border-bottom: 1px solid #3f3f46; padding: 5px 4px; text-transform: uppercase; font-size: 10px; }
+        td { border-bottom: 1px solid #27272a; padding: 6px 4px; vertical-align: top; }
+        td.reason { color: #a1a1aa; line-height: 1.35; }
+        td.conf { color: #fbbf24; }
+        #status-table:empty::after { content: 'No pages routed yet.'; color: #52525b; font-size: 11px; }
     </style>
 </head>
 <body>
@@ -53,7 +67,17 @@
     </div>
 
     <div class="panel" style="min-height: 300px;">
+        <h3>Parser Status <span class="muted">automatic per page — no parser selection</span></h3>
+        <div id="legend">
+            <span class="chip chip-pymupdf">PyMuPDF</span>
+            <span class="chip chip-ocria">OCRia-nano-1</span>
+            <span class="chip chip-marker">Marker</span>
+            <span class="chip chip-docling">Docling</span>
+            <span class="chip chip-gemini">Gemini-VLM</span>
+            <span class="chip chip-skipped">Skipped</span>
+        </div>
         <label id="status">Status: Idle</label>
+        <table id="status-table"></table>
         <div id="output">System ready. Select a file asset and execute execution run parameters.</div>
     </div>
 </div>
@@ -64,8 +88,60 @@
     const form = document.getElementById('runner');
     const out = document.getElementById('output');
     const status = document.getElementById('status');
+    const statusTable = document.getElementById('status-table');
     const go = document.getElementById('go');
     const stopBtn = document.getElementById('stop-voice');
+
+    function chipClass(parser) {
+        if (parser.includes('PyMuPDF')) return 'chip-pymupdf';
+        if (parser.includes('OCRia')) return 'chip-ocria';
+        if (parser.includes('Marker')) return 'chip-marker';
+        if (parser.includes('Docling')) return 'chip-docling';
+        if (parser.includes('Gemini')) return 'chip-gemini';
+        return 'chip-skipped';
+    }
+
+    function renderStatus(pages) {
+        if (!pages || !pages.length) { statusTable.innerHTML = ''; return; }
+        const head = '<tr><th>Page</th><th>Detected</th><th>Parser Used</th><th>Tier</th><th>Confidence</th><th>Reason</th></tr>';
+        const rows = pages.map(p => {
+            const det = String(p.page_type || '').replaceAll('_', ' ').toUpperCase();
+            const chip = `<span class="chip ${chipClass(p.parser_used)}">${p.parser_used}</span>`;
+            return `<tr><td>${p.page_number}</td><td>${det}</td><td>${chip}</td>` +
+                   `<td>${p.tier}</td><td class="conf">${Number(p.confidence).toFixed(2)}</td>` +
+                   `<td class="reason">${p.routing_reason}</td></tr>`;
+        }).join('');
+        statusTable.innerHTML = head + rows;
+    }
+
+    async function pollJob(jobId, channelVal) {
+        const res = await fetch(`/parse/${jobId}/status`);
+        const snap = await res.json();
+        if (!res.ok) throw new Error(snap.detail || 'Status error');
+
+        renderStatus(snap.pages);
+        status.innerText = `Status: ${snap.status === 'running' ? 'Routing pages...' : snap.status}`;
+
+        if (snap.status === 'running') {
+            setTimeout(() => pollJob(jobId, channelVal), 250);
+            return;
+        }
+        if (snap.status === 'error') throw new Error(snap.error || 'Pipeline error');
+
+        const data = snap.result || {};
+        const rawContent = typeof data.data === 'object' ? JSON.stringify(data.data, null, 2) : data.data;
+        status.innerText = `Status: Success [Intent: ${data.intent}]`;
+        out.innerText = rawContent || '(no text extracted)';
+
+        if (channelVal === 'voice') {
+            stopBtn.style.display = 'block';
+            const utterance = new SpeechSynthesisUtterance(rawContent || '');
+            utterance.rate = 1.0;
+            utterance.onend = () => stopBtn.style.display = 'none';
+            utterance.onerror = () => stopBtn.style.display = 'none';
+            window.speechSynthesis.speak(utterance);
+        }
+    }
 
     fileIn.onchange = () => {
         if(fileIn.files.length) fileLbl.innerText = fileIn.files[0].name;
@@ -79,15 +155,15 @@
     form.onsubmit = async (e) => {
         e.preventDefault();
         if(!fileIn.files.length) return alert('Select a target file asset first.');
-        
-        // Terminate any audio leftover from a previous execution run
+
         window.speechSynthesis.cancel();
         stopBtn.style.display = 'none';
 
         go.disabled = true;
-        status.innerText = 'Status: Querying Gemini Runtime...';
+        status.innerText = 'Status: Starting parse job...';
         out.className = '';
-        out.innerText = 'Streaming document structures...';
+        out.innerText = 'Parsing page by page...';
+        statusTable.innerHTML = '';
 
         const channelVal = document.getElementById('channel').value;
         const fd = new FormData();
@@ -96,25 +172,10 @@
         fd.append('channel', channelVal);
 
         try {
-            const res = await fetch('/api/process', { method: 'POST', body: fd });
-            const data = await res.json();
-            if(!res.ok) throw new Error(data.detail || 'Execution error');
-            
-            const rawContent = typeof data.data === 'object' ? JSON.stringify(data.data, null, 2) : data.data;
-            
-            status.innerText = `Status: Success [Intent: ${data.intent}]`;
-            out.innerText = rawContent;
-
-            if (channelVal === 'voice') {
-                stopBtn.style.display = 'block';
-                const utterance = new SpeechSynthesisUtterance(rawContent);
-                utterance.rate = 1.0; 
-                
-                utterance.onend = () => stopBtn.style.display = 'none';
-                utterance.onerror = () => stopBtn.style.display = 'none';
-                
-                window.speechSynthesis.speak(utterance);
-            }
+            const res = await fetch('/api/parse', { method: 'POST', body: fd });
+            const job = await res.json();
+            if(!res.ok) throw new Error(job.detail || 'Execution error');
+            await pollJob(job.job_id, channelVal);
         } catch (err) {
             status.innerText = 'Status: Pipeline Failure';
             out.className = 'err';

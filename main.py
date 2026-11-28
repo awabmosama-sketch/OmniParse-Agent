@@ -1,5 +1,6 @@
 import os
 import re
+import logging
 import mimetypes
 import fitz  # PyMuPDF
 import mammoth
@@ -12,15 +13,25 @@ from charset_normalizer import from_bytes
 import ftfy
 from PIL import Image
 from google import genai
+from parser_router import route_and_parse
+
+logger = logging.getLogger(__name__)
+
 
 class DataTransferLayer:
     def __init__(self):
         self.md_parser = mistune.create_markdown(renderer='ast')
-        
-        # Initialize modern Google GenAI Client
+
+        # Initialize modern Google GenAI Client.
         # Automatically gathers the GEMINI_API_KEY environment variable.
-        # To provide manually: genai.Client(api_key="AIzaSy...")
-        self.client = genai.Client()
+        # A missing key must not stop the local/app boot: only multimodal
+        # routes need it, and those report a clear error at call time.
+        try:
+            self.client = genai.Client()
+        except Exception as exc:
+            logger.warning("Gemini client not initialised (%s). Set GEMINI_API_KEY "
+                           "to enable multimodal routes.", exc)
+            self.client = None
         self.model_name = 'gemini-3.5-flash'
 
     def _normalize_text(self, raw_bytes: bytes) -> str:
@@ -42,22 +53,36 @@ class DataTransferLayer:
         text = re.sub(r'\n\s*\n+', '\n\n', text)
         return text.strip()
 
-    def parse_pdf(self, file_path: str) -> str:
-        """Parses PDF text and appends an explicit hyperlink registry."""
-        text_content = []
+    def parse_pdf(self, file_path: str, on_page=None) -> str:
+        """Route every PDF page through the tiered parser, then add links.
+
+        The old whole-file PyMuPDF pass is replaced by ``route_and_parse``:
+        mixed PDFs now get a different parser per page. Existing text/link
+        output is preserved, and the previous Gemini fallback still runs if
+        every parser together produced almost no text.
+        """
+        document = route_and_parse(file_path, on_page=on_page)
+        raw_text = document.combined_text
+
         hyperlinks = set()
-        
         with fitz.open(file_path) as doc:
             for page in doc:
-                text_content.append(page.get_text())
                 for link in page.get_links():
                     if 'uri' in link:
                         hyperlinks.add(link['uri'])
-                        
-        raw_text = "\n".join(text_content)
+
         if hyperlinks:
-            raw_text += "\n\n[Extracted Document Hyperlinks]:\n" + "\n".join(f"- {url}" for url in sorted(hyperlinks))
-            
+            raw_text += "\n\n[Extracted Document Hyperlinks]:\n" + "\n".join(
+                f"- {url}" for url in sorted(hyperlinks)
+            )
+
+        if len(raw_text.strip()) < 50:
+            logger.warning(
+                "PDF %s produced almost no text — falling back to the "
+                "existing Gemini multimodal path.", file_path
+            )
+            raw_text += "\n" + self.parse_via_multimodal_sdk(file_path)
+
         return raw_text
 
     def parse_docx(self, file_path: str, file_size_mb: float) -> str:
@@ -138,6 +163,10 @@ class DataTransferLayer:
         )
         prompt = custom_prompt if custom_prompt else default_prompt
         
+        if self.client is None:
+            return ("[Gemini Multimodal Processing Pipeline Failure]: "
+                    "GEMINI_API_KEY is not set.")
+
         uploaded_asset = None
         try:
             # Native asynchronous streaming chunk upload to Gemini infrastructure
@@ -158,7 +187,7 @@ class DataTransferLayer:
                 except Exception:
                     pass
 
-    def process_document(self, file_path: str, channel: str = 'chat', custom_prompt: str = None) -> str:
+    def process_document(self, file_path: str, channel: str = 'chat', custom_prompt: str = None, on_page=None) -> str:
         """Main routing pipeline that catches images, audio, and fallback formats for LLM processing."""
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"Target file not found: {file_path}")
@@ -179,7 +208,7 @@ class DataTransferLayer:
 
         # ROUTE 3: PDF Rule-Based Check (With Image-Only Scanner Fallback)
         elif ext == '.pdf' or mime_type == 'application/pdf':
-            raw_output = self.parse_pdf(file_path)
+            raw_output = self.parse_pdf(file_path, on_page=on_page)
             # If the PDF is scanned or image-heavy (returns little to no plaintext context)
             if len(raw_output.strip()) < 50:
                 raw_output = self.parse_via_multimodal_sdk(file_path, custom_prompt=custom_prompt)
@@ -282,9 +311,11 @@ class PortfolioAgentRouter:
         self.layer = DataTransferLayer()
         self.engine = GlobalExtractionEngine()
 
-    def route_query(self, file_path: str, user_query: str, channel: str = 'chat') -> dict:
+    def route_query(self, file_path: str, user_query: str, channel: str = 'chat', on_page=None) -> dict:
         """Processes source assets or document targets, feeding downstream text descriptions to extraction intent channels."""
-        document_text = self.layer.process_document(file_path, channel=channel, custom_prompt=user_query)
+        document_text = self.layer.process_document(
+            file_path, channel=channel, custom_prompt=user_query, on_page=on_page
+        )
         query = user_query.lower()
 
         if any(k in query for k in ["link", "url", "github", "linkedin", "portfolio", "website"]):

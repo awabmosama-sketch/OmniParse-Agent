@@ -2,83 +2,261 @@
 
 ## 📝 Project Description
 
-OmniParse Agent is an intelligent multimodal pipeline that routes diverse file formats (PDF, DOCX, Images, Audio) to Gemini 3.5 for deep analysis. It features intent-based extraction to automatically isolate contact info, technical sections, and project details, streamlining document workflows with a security-first, modular design.
+OmniParse Agent is a multimodal document pipeline that **routes every PDF page to the right parser automatically**. Users upload a file and receive text — they never choose between PyMuPDF, OCRia-nano-1, Marker/Docling, or Gemini. The system inspects each page's text layer and image layer, picks the cheapest parser that can handle it, and escalates quietly when confidence is low.
+
+It keeps the original Gemini multimodal support for images, audio, DOCX and other formats, plus intent-based extraction for links, contacts and portfolio sections.
 
 ## 🚀 Key Features
 
-* **🧠 Multimodal Intelligence:** Automatically routes visual and auditory assets to the Gemini multimodal model.
-* **📁 Universal Format Support:** Native support for PDF, DOCX, CSV, TSV, HTML, **Markdown**, and various image/audio formats.
-* **🎯 Intent-Based Routing:** Smart logic to distinguish between simple text extraction and targeted information gathering.
-* **🛡️ Security-First Design:** Zero-leak architecture. Built for safe usage with environment variables.
-* **🗣️ Voice-Optimized Output:** Includes built-in text normalization for downstream text-to-speech applications.
+* **🧭 File-based routing:** no parser dropdown. The system decides per page.
+* **📄 Page-by-page parsing:** a mixed PDF can use PyMuPDF on page 1, OCRia-nano-1 on page 2, and PyMuPDF again on page 3.
+* **⚡ Tier 1 OCR:** real **OCRia-nano-1** (8.1M params, CPU, ~426 ms/page) hosted by LiteParse.
+* **🪜 3-tier + cascade:** cheap parsers first; low confidence or broken tables escalate to Tier 2/3 with no user-visible retry.
+* **📊 Live Parser Status panel:** the FastAPI UI shows parser, tier, confidence and routing reason for every page while parsing runs.
+* **🧠 Gemini preserved:** images, audio and the final VLM escalation still use the existing `google-genai` path.
+* **🎯 Intent extraction:** links, contact info and portfolio sections.
+* **🛡️ Security-first:** no API keys in source; `.env`, `secret.py` and `config.json` are gitignored.
 
 ## 🛠️ Prerequisites
 
-* Python 3.12+
-* Google Gemini API Key: Obtain one from [Google AI Studio](https://aistudio.google.com/).
+* Python **3.12+** (a `.python-version` file pins 3.12 for repeatable local runs)
+* [uv](https://docs.astral.sh/uv/) — `irm https://astral.sh/uv/install.ps1 | iex` on Windows
+* Optional: `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/) for image/audio and Tier 3 escalation
 
 ## 📦 Installation
 
-To clone the repository using **bash**, run the following commands:
-
 ```bash
-git clone https://github.com/YOUR_USERNAME/OmniParse-Agent.git
+git clone https://github.com/awabmosama-sketch/OmniParse-Agent.git
 cd OmniParse-Agent
 
+uv sync
+uv run python app.py
 ```
 
-Next, set up your environment using **PowerShell**:
+That is the complete bootstrap — `uv sync` installs every runtime and dev dependency from `uv.lock`, including LiteParse and the demo dependencies.
 
-```powershell
-python -m venv venv
-.\venv\Scripts\activate
-pip install -r requirements.txt
+> `requirements.txt` is now a thin `-e .` shim for tools that still expect it. Prefer `uv sync` / `uv add`.
 
-```
+### Why uv?
+
+* **Fast:** Rust-based resolver and installer; this project's lockfile installs in one command.
+* **Reproducible:** `uv.lock` pins the exact dependency graph on every machine.
+* **One-command bootstrap:** `uv sync` creates the virtualenv, installs the project editable, and prepares dev tools. No manual `venv` activation needed — prefix commands with `uv run`.
 
 ## ⚙️ Configuration
 
-This project does not store API keys in the source code. Set your API key in your terminal session before running the application using **PowerShell**:
+No API keys are stored in source code. Set the key in your shell before running the app:
 
 ```powershell
 $env:GEMINI_API_KEY = "your_api_key_here"
+uv run python app.py
+```
 
+Other useful `uv run` variants:
+
+```powershell
+uv run pytest -q                       # run tests
+uv run lit models list                 # list installed LiteParse model packages
+uv run python -c "from main import PortfolioAgentRouter; print('ok')"
+```
+
+The OCRia-nano-1 model weights are downloaded on first use by `NanoOCRParser` (and verified by LiteParse). To pull them ahead of time:
+
+```bash
+uv run lit models pull ocria-nano
+```
+
+## 🧭 Architecture — 3 tiers + cascade
+
+```text
+                         Uploaded file
+                               │
+                   ┌───────────┴───────────┐
+                   │  PDF?                 │
+                   │                       │
+             YES ──┘                       └── NO → existing routes
+                   │                                (images/audio/DOCX/
+        page-by-page classifier                     CSV/HTML/MD → Gemini
+        (fitz text_len / image_count)                or native parsers)
+                   │
+     ┌─────────────┼──────────────┬──────────────────┐
+     │             │              │                  │
+ TEXT_ONLY   IMAGE_WITH_TEXT    BLANK             MIXED
+ (text>100,  (text<100,        (no text,         (some text
+  images=0)   images>0)         no images)        + images)
+     │             │              │                  │
+ PyMuPDF      OCRia-nano-1     Skipped       PyMuPDF first
+ (Tier 1)     via LiteParse                  then OCRia if thin
+     │             │                              │
+     └─────────────┴──────────────┬───────────────┘
+                                  │ confidence check
+                   ┌──────────────┴──────────────┐
+                   │ conf > 0.85 → accept ✅     │
+                   │ conf < 0.75 or broken       │
+                   │ tables → escalate ⚠️        │
+                   └──────────────┬──────────────┘
+                                  ▼
+                  Tier 2: Marker / Docling
+                  (complex tables, merged cells)
+                                  │
+                         still low confidence?
+                                  ▼
+                  Tier 3: Gemini-VLM (existing SDK)
+                  (handwriting, charts, complex tables)
+```
+
+Acceptance rule: `confidence > 0.85` stops the cascade; `confidence < 0.75` or broken-looking tables escalate automatically. The user never sees a retry.
+
+## 🧩 How OCRia-nano-1 is integrated (via LiteParse)
+
+OCRia-nano-1 is **not** a standalone pip package. It ships as an ONNX model pipeline inside [LiteParse](https://pypi.org/project/liteparse/), with weights published on [Hugging Face](https://huggingface.co/llamaindex/OCRia-nano-1) under a modified OpenRAIL license.
+
+`NanoOCRParser` in `parser_router.py`:
+
+1. imports `liteparse` and `liteparse.models`;
+2. calls `models.pull("ocria-nano")` once (sha256-verified weights + ONNX Runtime);
+3. constructs `LiteParse(ocr_backend="ocria-nano", output_format="json", quiet=True)`;
+4. renders each scanned page to PNG bytes with PyMuPDF and calls `LiteParse.parse(...)`;
+5. averages `TextItem.confidence` for the page; if absent, logs a debug message and returns `0.85`.
+
+If the model pull fails, the parser logs a **CRITICAL** error and raises a `RuntimeError` with the manual recovery command — it does **not** silently use another OCR engine. Only if LiteParse itself is not installed does it emit a loud warning and try a Tesseract fallback for demo purposes.
+
+Verify the real backend before recording the demo:
+
+```bash
+uv run lit models list
+uv run python -c "from liteparse import LiteParse, models; models.pull('ocria-nano'); print('OCRia-nano-1 model ready')"
+```
+
+Expected output (paths differ per machine):
+
+```text
+ocria-nano@1.0.0  47.8 MB  C:\Users\<you>\AppData\Local\liteparse\models\ocria-nano
+...
+OCRia-nano-1 model ready
 ```
 
 ## 💻 Usage
 
-The `PortfolioAgentRouter` is the primary entry point for your application. It automatically detects the file type and applies the most efficient parsing strategy.
+### Keep the existing public API
 
 ```python
 from main import PortfolioAgentRouter
 
 agent = PortfolioAgentRouter()
-
-# Example: Extracting contact info from a document
 result = agent.route_query("resume.pdf", "Find the contact email and phone number")
 print(result)
 
-# Example: Detailed analysis of an image or audio
 analysis = agent.route_query("project_screenshot.jpg", "Analyze this UI layout")
 print(analysis["data"])
-
 ```
+
+PDFs now go through `route_and_parse` internally; all other formats keep their original behavior.
+
+### Use the routing engine directly
+
+```python
+from parser_router import route_and_parse, iter_route_and_parse
+
+document = route_and_parse("demo/samples/mixed.pdf")
+for page in document.pages:
+    print(page.page_number, page.parser_used, page.confidence, page.routing_reason)
+
+# Live updates: the callback fires as each page finishes.
+for page in iter_route_and_parse("demo/samples/mixed.pdf"):
+    print(page.page_number, page.parser_used)
+```
+
+### UI / API
+
+```bash
+uv run python app.py
+# open http://127.0.0.1:8000
+```
+
+* `POST /api/parse` starts a job and returns `job_id`.
+* `GET /parse/{job_id}/status` returns the accumulated `DocumentResult` page list.
+* `POST /api/process` is the original endpoint, preserved for existing clients.
+
+The **Parser Status** panel renders one row per page: Page, Detected, Parser Used, Tier, Confidence, Reason. Colored chips make the active library obvious: PyMuPDF = green, OCRia-nano-1 = blue, Marker/Docling = orange, Gemini-VLM = red.
+
+## 🎬 Demo
+
+Generate the three sample PDFs, then run the router:
+
+```bash
+uv run python demo/generate_samples.py
+uv run python demo/run_demo.py
+```
+
+Pasted output from `uv run python demo/run_demo.py` (real OCRia-nano-1 run):
+
+```text
+=== invoice_text.pdf ===
+[Page 1/1] TEXT_ONLY         → PyMuPDF                   (Tier 1, conf=1.00) ✅
+    reason: text_only (757 chars, 0 images) | PyMuPDF (conf=1.00) ✅ accepted
+
+=== contract_scanned.pdf ===
+[Page 1/1] IMAGE_WITH_TEXT   → OCRia-nano-1 (LiteParse)  (Tier 1, conf=0.99) ✅
+    reason: image_with_text (0 chars, 1 images) | OCRia-nano-1 (LiteParse) (conf=0.99) ✅ accepted
+
+=== mixed.pdf ===
+[Page 1/3] TEXT_ONLY         → PyMuPDF                   (Tier 1, conf=1.00) ✅
+    reason: text_only (757 chars, 0 images) | PyMuPDF (conf=1.00) ✅ accepted
+[Page 2/3] IMAGE_WITH_TEXT   → OCRia-nano-1 (LiteParse)  (Tier 1, conf=0.99) ✅
+    reason: image_with_text (0 chars, 1 images) | OCRia-nano-1 (LiteParse) (conf=0.99) ✅ accepted
+[Page 3/3] TEXT_ONLY         → PyMuPDF                   (Tier 1, conf=0.88) ✅
+    reason: text_only (441 chars, 0 images) | PyMuPDF (conf=0.88) ✅ accepted
+```
+
+Per-page decision logs (stderr) look like this:
+
+```text
+[Page 2/3] IMAGE_WITH_TEXT → OCRia-nano-1 (LiteParse) (Tier 1, conf=0.99) ✅ accepted
+```
+
+Forced cascade example from the test suite (`uv run pytest -q`):
+
+```text
+[Page 1/1] TEXT_ONLY → PyMuPDF (Tier 1, conf=0.40) ⚠️ below 0.75 → escalating to Marker (Tier 2)
+[Page 1/1] TEXT_ONLY → Marker (Tier 2, conf=0.50) ⚠️ below 0.85 → escalating to Gemini-VLM (Tier 3)
+[Page 1/1] TEXT_ONLY → Gemini-VLM (Tier 3, conf=0.90) ✅ accepted
+```
+
+## 🧪 Tests
+
+```bash
+uv run pytest -q
+```
+
+Covers page classification and a stubbed low-confidence cascade up to Gemini-VLM.
 
 ## 📂 Project Structure
 
-The project is organized to separate parsing logic, core application flow, and media processing:
-
 ```text
 OmniParse-Agent/
-├── main.py            # Core parsing logic & routing engine
-├── app.py             # Main entry point for the application
-├── make_audio.py      # Audio processing and synthesis modules
-├── requirements.txt   # Dependencies list
-├── .gitignore         # Keeps secrets (.env, secret.py) & venv/ secure
-└── README.md          # Project documentation (Markdown)
-
+├── app.py              # FastAPI app + /api/parse + /parse/{job_id}/status
+├── main.py             # DataTransferLayer, extraction engine, PortfolioAgentRouter
+├── parser_router.py    # BaseParser, PageResult, classify_page, route_and_parse
+├── make_audio.py       # Test audio tone generator
+├── static/index.html   # UI with live Parser Status panel
+├── demo/
+│   ├── generate_samples.py
+│   ├── run_demo.py
+│   └── samples/        # Generated PDFs (gitignored)
+├── tests/test_router.py
+├── pyproject.toml      # Project metadata + dependencies
+├── uv.lock             # Exact locked dependency graph
+├── requirements.txt    # Thin -e . shim
+├── .python-version     # Pins Python 3.12 locally
+├── .gitignore          # Secrets (.env, secret.py, config.json) & caches
+└── README.md
 ```
+
+## ☁️ Deployment note
+
+This parsing backend is **not suitable for Vercel**: its request/response payload cap (~4.5 MB) and Python cold-start/model-loading overhead do not fit document parsing. Use Railway, Render, Fly.io or Hugging Face Spaces for the API; Vercel is fine only for a thin frontend that calls it.
 
 ## ⚖️ License
 
-This project is open-source. Feel free to fork and adapt it for your technical portfolio or production workflows.
+This project is open-source. Feel free to fork and adapt it for your technical portfolio or production workflows. OCRia-nano-1 model weights carry their own license — see the `LICENSE` installed alongside the LiteParse model package.
