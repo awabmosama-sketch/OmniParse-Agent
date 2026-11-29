@@ -92,6 +92,28 @@
     const go = document.getElementById('go');
     const stopBtn = document.getElementById('stop-voice');
 
+    // Vercel rejects bodies over ~4.5 MB with plain text "Request Entity Too
+    // Large" (not JSON). Parse defensively so the real reason surfaces.
+    const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+    async function readResponse(res) {
+        const text = await res.text();
+        let body;
+        try {
+            body = JSON.parse(text);
+        } catch (_) {
+            if (res.status === 413) {
+                throw new Error(
+                    'File too large for Vercel (4.5 MB request limit). ' +
+                    'Use a smaller PDF or deploy the API to Railway/Render/Fly.io.'
+                );
+            }
+            throw new Error(text.trim().slice(0, 300) || `HTTP ${res.status}`);
+        }
+        if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+        return body;
+    }
+
     function chipClass(parser) {
         if (parser.includes('PyMuPDF')) return 'chip-pymupdf';
         if (parser.includes('OCRia')) return 'chip-ocria';
@@ -139,8 +161,7 @@
 
     async function pollJob(jobId, channelVal) {
         const res = await fetch(`/parse/${jobId}/status`);
-        const snap = await res.json();
-        if (!res.ok) throw new Error(snap.detail || 'Status error');
+        const snap = await readResponse(res);
 
         if (!renderSnapshot(snap, channelVal)) {
             setTimeout(() => pollJob(jobId, channelVal), 250);
@@ -159,6 +180,13 @@
     form.onsubmit = async (e) => {
         e.preventDefault();
         if(!fileIn.files.length) return alert('Select a target file asset first.');
+        if (fileIn.files[0].size > MAX_UPLOAD_BYTES) {
+            status.innerText = 'Status: File too large';
+            out.className = 'err';
+            out.innerText = '[Error]: This file exceeds Vercel’s 4.5 MB request limit. '
+                + 'Use a smaller PDF or a dedicated backend (Railway/Render/Fly.io).';
+            return;
+        }
 
         window.speechSynthesis.cancel();
         stopBtn.style.display = 'none';
@@ -177,8 +205,7 @@
 
         try {
             const res = await fetch('/api/parse', { method: 'POST', body: fd });
-            const job = await res.json();
-            if(!res.ok) throw new Error(job.detail || 'Execution error');
+            const job = await readResponse(res);
             // Vercel returns the completed snapshot in one response; local
             // runs return a job id that the browser polls for live pages.
             if (job.status && job.status !== 'running') {

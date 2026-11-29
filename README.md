@@ -272,6 +272,7 @@ Notes:
 * The build command pulls the real OCRia-nano-1 weights (~48 MB) into `liteparse_models/` before packaging, and `LITEPARSE_MODEL_DIR` points the runtime at that directory. No model download happens during a request — that was the cause of the earlier "model download failed" error on Vercel.
 * `vercel.json` excludes tests, demos and caches from the bundle. Keep it in place.
 * Uploads go to the system temp directory; static assets are resolved relative to `app.py`, so the read-only serverless filesystem is fine.
+* Vercel rejects request bodies over ~4.5 MB with plain text `Request Entity Too Large`. The UI checks file size first (4 MB) and shows a clear message; for larger scans, use Railway/Render/Fly.io. This is a platform limit, not an app bug.
 * On Vercel, `/api/parse` completes in-request and returns the finished page snapshots. Locally it returns a `job_id` and streams pages through `/parse/{job_id}/status`. The UI accepts both.
 * OCRia-nano-1 weights are fetched by LiteParse on first OCR use. Vercel functions have limited temp space and a request timeout; for large scans or Tier 2 Docling, prefer Railway/Render/Fly.io. For the smallest cold starts, supply `GEMINI_API_KEY` for Tier 3 escalation.
 
