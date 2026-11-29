@@ -8,6 +8,7 @@ import fitz
 
 from parser_router import (
     BaseParser,
+    NanoOCRParser,
     PageType,
     classify_page,
     route_and_parse,
@@ -66,3 +67,21 @@ def test_low_confidence_escalates_to_gemini(tmp_path, caplog):
     assert page.escalated is True
     assert "below 0.75" in caplog.text
     assert "escalating to Gemini-VLM (Tier 3)" in caplog.text
+
+
+def test_ocria_model_pull_is_skipped_when_bundled():
+    """A complete model must not trigger a runtime download on Vercel."""
+
+    class Model:
+        name = "ocria-nano"
+        complete = True
+        path = "/var/task/liteparse_models/ocria-nano"
+
+    class Models:
+        def list(self):
+            return [Model()]
+
+        def pull(self, spec):  # pragma: no cover - failure would be a regression
+            raise AssertionError("pull() must not run for an installed model")
+
+    NanoOCRParser._ensure_model(None, Models())  # type: ignore[arg-type]

@@ -172,19 +172,31 @@ class NanoOCRParser(BaseParser):
         logger.info("OCR backend ready: real OCRia-nano-1 via LiteParse.")
 
     def _ensure_model(self, models: Any) -> None:
+        # `models.pull()` contacts the model registry even when the package is
+        # already present (we measured ~32 s). On Vercel the weights are pulled
+        # at BUILD time into LITEPARSE_MODEL_DIR, so skip the network entirely
+        # when a complete copy is available at runtime.
+        for model in models.list():
+            if model.name == "ocria-nano" and model.complete:
+                logger.debug("OCRia-nano-1 model already installed at %s", model.path)
+                return
+
         try:
             models.pull("ocria-nano")
-            installed = {model.name for model in models.list()}
+            installed = {
+                model.name for model in models.list() if model.complete
+            }
             if "ocria-nano" not in installed:
-                raise RuntimeError("ocria-nano missing after pull")
+                raise RuntimeError("ocria-nano missing or incomplete after pull")
         except Exception as exc:
             logger.critical(
                 "CRITICAL: OCRia-nano-1 (LiteParse) model download failed: %s", exc
             )
             raise RuntimeError(
-                "OCRia-nano-1 (LiteParse) model download failed. This demo requires "
-                "the real model. Run `uv run lit models pull ocria-nano` manually "
-                "and check your internet connection."
+                "OCRia-nano-1 (LiteParse) model download failed. The weights must "
+                "be installed before OCR runs. Locally: `uv run lit models pull "
+                "ocria-nano`. On Vercel the build command pulls them into "
+                "LITEPARSE_MODEL_DIR; check the build log and that directory."
             ) from exc
 
     def parse(self, page_or_bytes: Any) -> tuple[str, float]:

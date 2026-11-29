@@ -19,5 +19,8 @@ secret.py
 # Temp files from your router
 temp/
 
+# OCRia-nano-1 weights pulled at Vercel build time (not committed)
+liteparse_models/
+
 # Generated demo PDFs (recreate with demo/generate_samples.py)
 demo/samples/*.pdf

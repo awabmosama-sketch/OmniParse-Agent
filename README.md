@@ -257,7 +257,7 @@ OmniParse-Agent/
 ├── pyproject.toml      # Project metadata + lean runtime deps + `full` extra
 ├── uv.lock             # Exact locked dependency graph
 ├── requirements.txt    # Lean pip/Vercel runtime set
-├── vercel.json         # Excludes dev/test files from the function bundle
+├── vercel.json         # Build-time OCR pull + bundle include/exclude rules
 ├── .python-version     # Pins Python 3.12 locally
 ├── .gitignore          # Secrets (.env, secret.py, config.json) & caches
 └── README.md
@@ -269,6 +269,7 @@ The FastAPI app in `app.py` is deployed as a single Vercel Function. Vercel read
 
 Notes:
 
+* The build command pulls the real OCRia-nano-1 weights (~48 MB) into `liteparse_models/` before packaging, and `LITEPARSE_MODEL_DIR` points the runtime at that directory. No model download happens during a request — that was the cause of the earlier "model download failed" error on Vercel.
 * `vercel.json` excludes tests, demos and caches from the bundle. Keep it in place.
 * Uploads go to the system temp directory; static assets are resolved relative to `app.py`, so the read-only serverless filesystem is fine.
 * On Vercel, `/api/parse` completes in-request and returns the finished page snapshots. Locally it returns a `job_id` and streams pages through `/parse/{job_id}/status`. The UI accepts both.
