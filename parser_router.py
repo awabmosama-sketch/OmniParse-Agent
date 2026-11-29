@@ -91,10 +91,30 @@ class BaseParser(ABC):
         """Return ``(extracted_text, confidence_between_0_and_1)``."""
 
 
-def classify_page(page: fitz.Page) -> PageType:
+def count_images(page: fitz.Page) -> int:
+    """Count visible images on a page, including inline images.
+
+    ``page.get_images()`` only lists image XObjects in the resource table.
+    Images embedded with PDF inline-image operators (common in exports from
+    Word, reportlab, LaTeX, etc.) are invisible to it. ``get_text("dict")``
+    describes what is actually drawn, including inline images, so take the
+    larger of the two counts.
+    """
+    count = len(page.get_images(full=True))
+    try:
+        blocks = page.get_text("dict").get("blocks", [])
+        drawn_images = sum(1 for block in blocks if block.get("type") == 1)
+        count = max(count, drawn_images)
+    except Exception as exc:  # pragma: no cover - defensive for odd PDFs
+        logger.debug("Could not inspect image blocks for page %s: %s", _page_label(page), exc)
+    return count
+
+
+def classify_page(page: fitz.Page, image_count: int | None = None) -> PageType:
     """Classify a PDF page from its own text and image layers."""
     text_len = len(page.get_text().strip())
-    image_count = len(page.get_images(full=True))
+    if image_count is None:
+        image_count = count_images(page)
 
     if text_len > 100 and image_count == 0:
         return PageType.TEXT_ONLY
@@ -413,10 +433,11 @@ def _parse_page(
     tier2_parsers: list[BaseParser],
     tier3_parser: BaseParser,
 ) -> PageResult:
-    page_type = classify_page(page)
+    image_count = count_images(page)
+    page_type = classify_page(page, image_count)
     signals = (
         f"{page_type.value} ({len(page.get_text().strip())} chars, "
-        f"{len(page.get_images(full=True))} images)"
+        f"{image_count} images)"
     )
 
     if page_type == PageType.BLANK:
@@ -441,6 +462,9 @@ def _parse_page(
 
     reasons: list[str] = [signals]
     best: tuple[BaseParser, str, float] | None = None
+    # A page with both a text layer and visible images must not be accepted on
+    # text alone — that silently drops everything inside the images.
+    pending_text: str | None = None
 
     for position, parser in enumerate(tier1_chain):
         next_name, next_tier = _next_target(
@@ -462,6 +486,22 @@ def _parse_page(
             continue
 
         best = (parser, text, confidence)
+
+        if page_type == PageType.MIXED and parser is text_parser and image_count > 0:
+            pending_text = text
+            reasons.append(
+                f"{parser.name} (conf={confidence:.2f}) kept, but page has "
+                f"{image_count} image(s) — running OCR too"
+            )
+            continue
+
+        if pending_text is not None and parser is ocr_parser:
+            text = "\n".join(
+                part for part in (pending_text, text) if part.strip()
+            )
+            pending_text = None
+            reasons.append("merged text layer + OCR text")
+
         if confidence > ACCEPT_CONFIDENCE and not _looks_like_broken_tables(text):
             reasons.append(
                 f"{parser.name} (conf={confidence:.2f}) ✅ accepted"

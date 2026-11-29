@@ -68,7 +68,9 @@ uv run lit models list                 # list installed LiteParse model packages
 uv run python -c "from main import PortfolioAgentRouter; print('ok')"
 ```
 
-The OCRia-nano-1 model weights are downloaded on first use by `NanoOCRParser` (and verified by LiteParse). To pull them ahead of time:
+Image detection counts **drawn image blocks** from `get_text("dict")` as well as image XObjects, so inline images are not missed. A page with both text and images always runs OCR and merges both outputs — rich selectable text never causes image content to be skipped.
+
+Locally, the OCRia-nano-1 model weights are downloaded on first use by `NanoOCRParser` (and verified by LiteParse); on Vercel they are pulled at build time. To pull them ahead of time locally:
 
 ```bash
 uv run lit models pull ocria-nano
@@ -85,7 +87,7 @@ uv run lit models pull ocria-nano
              YES ──┘                       └── NO → existing routes
                    │                                (images/audio/DOCX/
         page-by-page classifier                     CSV/HTML/MD → Gemini
-        (fitz text_len / image_count)                or native parsers)
+        (fitz text_len / drawn image blocks)        or native parsers)
                    │
      ┌─────────────┼──────────────┬──────────────────┐
      │             │              │                  │
@@ -93,8 +95,8 @@ uv run lit models pull ocria-nano
  (text>100,  (text<100,        (no text,         (some text
   images=0)   images>0)         no images)        + images)
      │             │              │                  │
- PyMuPDF      OCRia-nano-1     Skipped       PyMuPDF first
- (Tier 1)     via LiteParse                  then OCRia if thin
+ PyMuPDF      OCRia-nano-1     Skipped       PyMuPDF + OCRia
+ (Tier 1)     via LiteParse                  (always merge when images)
      │             │                              │
      └─────────────┴──────────────┬───────────────┘
                                   │ confidence check

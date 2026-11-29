@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import io
 import logging
 
 import fitz
+from PIL import Image
 
 from parser_router import (
     BaseParser,
     NanoOCRParser,
     PageType,
     classify_page,
+    count_images,
     route_and_parse,
 )
 
@@ -24,6 +27,22 @@ class StubParser(BaseParser):
 
     def parse(self, page_or_bytes) -> tuple[str, float]:
         return self._text, self._confidence
+
+
+def _pdf_with_image(tmp_path):
+    path = tmp_path / "mixed_image.pdf"
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_textbox(
+        fitz.Rect(50, 50, 550, 400), "selectable text " * 40, fontsize=11
+    )
+    image = Image.new("RGB", (80, 60), (200, 30, 30))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    page.insert_image(fitz.Rect(60, 430, 260, 580), stream=buffer.getvalue())
+    document.save(str(path))
+    document.close()
+    return path
 
 
 def _pdf(tmp_path, body: str = "portfolio document text " * 30):
@@ -85,3 +104,39 @@ def test_ocria_model_pull_is_skipped_when_bundled():
             raise AssertionError("pull() must not run for an installed model")
 
     NanoOCRParser._ensure_model(None, Models())  # type: ignore[arg-type]
+
+
+def test_inline_images_are_counted():
+    """Inline images are missing from get_images() but present in text dicts."""
+
+    class InlineImagePage:
+        number = 0
+
+        def get_text(self, mode=None):
+            if mode == "dict":
+                return {"blocks": [{"type": 0}, {"type": 1}, {"type": 1}]}
+            return "selectable text " * 20
+
+        def get_images(self, full=False):
+            return []
+
+    page = InlineImagePage()
+    assert count_images(page) == 2  # type: ignore[arg-type]
+    assert classify_page(page) == PageType.MIXED  # type: ignore[arg-type]
+
+
+def test_mixed_page_runs_ocr_even_with_confident_text(tmp_path):
+    """Image content must not be dropped just because the text layer is rich."""
+    path = _pdf_with_image(tmp_path)
+    result = route_and_parse(
+        str(path),
+        text_parser=StubParser("PyMuPDF", 1, "layer text", 1.0),
+        ocr_parser=StubParser("OCRia-nano-1 (LiteParse)", 1, "image text", 0.99),
+    )
+
+    page = result.pages[0]
+    assert page.page_type == PageType.MIXED
+    assert "OCRia" in page.parser_used
+    assert "layer text" in page.text
+    assert "image text" in page.text
+    assert "merged text layer + OCR text" in page.routing_reason
