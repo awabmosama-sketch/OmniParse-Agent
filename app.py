@@ -23,6 +23,7 @@ if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 IS_VERCEL = bool(os.environ.get("VERCEL"))
+APP_REVISION = "ocria-build-v2"
 
 router = PortfolioAgentRouter()
 
@@ -102,6 +103,28 @@ def _snapshot(job_id: str) -> dict:
 async def index():
     with open(STATIC_DIR / "index.html", "r", encoding="utf-8") as f:
         return f.read()
+
+
+@app.get("/health")
+async def health():
+    """Diagnostic endpoint: confirms build revision and bundled OCR model."""
+    models_seen: list[dict] = []
+    try:
+        from liteparse import models as liteparse_models
+
+        models_seen = [
+            {"name": m.name, "path": m.path, "complete": m.complete}
+            for m in liteparse_models.list()
+        ]
+    except Exception as exc:
+        models_seen = [{"error": str(exc)}]
+
+    return {
+        "revision": APP_REVISION,
+        "vercel": IS_VERCEL,
+        "model_dir": os.environ.get("LITEPARSE_MODEL_DIR"),
+        "models": models_seen,
+    }
 
 
 @app.post("/api/process")

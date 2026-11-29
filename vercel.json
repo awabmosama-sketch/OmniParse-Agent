@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "LITEPARSE_MODEL_DIR=liteparse_models uv run --frozen lit models pull ocria-nano",
+  "buildCommand": "LITEPARSE_MODEL_DIR=liteparse_models python -c \"from liteparse import models; models.pull('ocria-nano', quiet=True)\"",
   "env": {
     "LITEPARSE_MODEL_DIR": "liteparse_models"
   },
