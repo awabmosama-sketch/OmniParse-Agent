@@ -114,18 +114,11 @@
         statusTable.innerHTML = head + rows;
     }
 
-    async function pollJob(jobId, channelVal) {
-        const res = await fetch(`/parse/${jobId}/status`);
-        const snap = await res.json();
-        if (!res.ok) throw new Error(snap.detail || 'Status error');
-
+    function renderSnapshot(snap, channelVal) {
         renderStatus(snap.pages);
         status.innerText = `Status: ${snap.status === 'running' ? 'Routing pages...' : snap.status}`;
 
-        if (snap.status === 'running') {
-            setTimeout(() => pollJob(jobId, channelVal), 250);
-            return;
-        }
+        if (snap.status === 'running') return false;
         if (snap.status === 'error') throw new Error(snap.error || 'Pipeline error');
 
         const data = snap.result || {};
@@ -140,6 +133,17 @@
             utterance.onend = () => stopBtn.style.display = 'none';
             utterance.onerror = () => stopBtn.style.display = 'none';
             window.speechSynthesis.speak(utterance);
+        }
+        return true;
+    }
+
+    async function pollJob(jobId, channelVal) {
+        const res = await fetch(`/parse/${jobId}/status`);
+        const snap = await res.json();
+        if (!res.ok) throw new Error(snap.detail || 'Status error');
+
+        if (!renderSnapshot(snap, channelVal)) {
+            setTimeout(() => pollJob(jobId, channelVal), 250);
         }
     }
 
@@ -175,7 +179,13 @@
             const res = await fetch('/api/parse', { method: 'POST', body: fd });
             const job = await res.json();
             if(!res.ok) throw new Error(job.detail || 'Execution error');
-            await pollJob(job.job_id, channelVal);
+            // Vercel returns the completed snapshot in one response; local
+            // runs return a job id that the browser polls for live pages.
+            if (job.status && job.status !== 'running') {
+                renderSnapshot(job, channelVal);
+            } else {
+                await pollJob(job.job_id, channelVal);
+            }
         } catch (err) {
             status.innerText = 'Status: Pipeline Failure';
             out.className = 'err';

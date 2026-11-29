@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app.py": {
+      "includeFiles": "static/**",
+      "excludeFiles": "{demo/**,tests/**,temp/**,omniparse_agent.egg-info/**,.venv/**,.pytest_cache/**,.ruff_cache/**,__pycache__/**,**/__pycache__/**,**/*.pyc,**/test_*.py,**/*.test.py}"
+    }
+  }
+}

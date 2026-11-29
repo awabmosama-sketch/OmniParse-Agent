@@ -1,3 +1,16 @@
-# Thin shim: all dependencies now live in pyproject.toml.
-# Fresh setup: uv sync (then uv run python app.py)
--e .
+# Slim runtime set used by Vercel (and by pip-based tools).
+# Heavy local-only features live in the `full` extra in pyproject.toml.
+# Preferred local setup: uv sync --extra full (then uv run python app.py).
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0
+python-multipart>=0.0.17,<1.0
+google-genai>=1.0,<2.0
+pymupdf>=1.24,<2.0
+mammoth>=1.8,<2.0
+liteparse>=2.21.4,<3.0
+trafilatura>=1.12,<3.0
+selectolax>=0.3.21,<1.0
+mistune>=3.0.2,<4.0
+charset-normalizer>=3.3.2,<4.0
+ftfy>=6.2,<7.0
+pillow>=10.3,<12.0

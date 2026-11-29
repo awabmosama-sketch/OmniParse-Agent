@@ -1,18 +1,18 @@
-import os
-import re
+import csv
 import logging
 import mimetypes
+import os
+import re
+
 import fitz  # PyMuPDF
-import mammoth
-import pandas as pd
-import polars as pl
-import trafilatura
-from selectolax.parser import HTMLParser
-import mistune
-from charset_normalizer import from_bytes
 import ftfy
-from PIL import Image
+import mammoth
+import mistune
+import trafilatura
+from charset_normalizer import from_bytes
 from google import genai
+from selectolax.parser import HTMLParser
+
 from parser_router import route_and_parse
 
 logger = logging.getLogger(__name__)
@@ -101,14 +101,34 @@ class DataTransferLayer:
                 with open(file_path, "rb") as docx_file:
                     return mammoth.convert_to_markdown(docx_file).value
 
+    @staticmethod
+    def _parse_csv_with_stdlib(file_path: str) -> str:
+        """Dependency-free CSV reading for slim deployments (e.g. Vercel)."""
+        with open(file_path, newline="", encoding="utf-8-sig", errors="replace") as handle:
+            return "\n".join("\t".join(row) for row in csv.reader(handle))
+
     def parse_csv(self, file_path: str, file_size_mb: float) -> str:
-        """Utilizes Polars or Pandas for structured tabular tracking data elements."""
+        """Uses Polars/Pandas when installed, with a stdlib fallback.
+
+        These accelerators are part of the optional `full` extra so they are
+        not bundled into the Vercel function (they alone add >200 MB).
+        """
         if file_size_mb >= 100.0:
-            df = pl.read_csv(file_path)
-            return df.write_csv()
-        else:
-            df = pd.read_csv(file_path)
-            return df.to_string()
+            try:
+                import polars as pl
+
+                return pl.read_csv(file_path).write_csv()
+            except ImportError:
+                logger.info("polars not installed — using stdlib CSV reader.")
+                return self._parse_csv_with_stdlib(file_path)
+
+        try:
+            import pandas as pd
+
+            return pd.read_csv(file_path).to_string()
+        except ImportError:
+            logger.info("pandas not installed — using stdlib CSV reader.")
+            return self._parse_csv_with_stdlib(file_path)
 
     def parse_html(self, file_path: str) -> str:
         """Strips boilerplate noise while isolating and mapping text hyperlinks."""

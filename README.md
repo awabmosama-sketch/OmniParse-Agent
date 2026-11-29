@@ -33,9 +33,17 @@ uv sync
 uv run python app.py
 ```
 
-That is the complete bootstrap — `uv sync` installs every runtime and dev dependency from `uv.lock`, including LiteParse and the demo dependencies.
+That is the complete bootstrap — `uv sync` installs the lean runtime set (FastAPI, PyMuPDF, LiteParse/OCRia-nano-1, web parsers) and dev tools from `uv.lock`.
 
-> `requirements.txt` is now a thin `-e .` shim for tools that still expect it. Prefer `uv sync` / `uv add`.
+Heavy local-only features are opt-in:
+
+```bash
+uv sync --extra full   # + Docling, Pandas/Polars, reportlab (demo PDFs)
+```
+
+This split is deliberate: Vercel installs only the default dependency set, which keeps the function bundle well under its 500 MB limit. Without the `full` extra, large DOCX files fall back to mammoth and CSV parsing uses a stdlib reader.
+
+> `requirements.txt` mirrors the lean runtime set for pip-based tools and Vercel. Prefer `uv sync` / `uv add` locally.
 
 ### Why uv?
 
@@ -182,9 +190,10 @@ The **Parser Status** panel renders one row per page: Page, Detected, Parser Use
 
 ## 🎬 Demo
 
-Generate the three sample PDFs, then run the router:
+Generate the three sample PDFs, then run the router. Sample generation uses reportlab, which lives in the `full` extra:
 
 ```bash
+uv sync --extra full
 uv run python demo/generate_samples.py
 uv run python demo/run_demo.py
 ```
@@ -245,17 +254,25 @@ OmniParse-Agent/
 │   ├── run_demo.py
 │   └── samples/        # Generated PDFs (gitignored)
 ├── tests/test_router.py
-├── pyproject.toml      # Project metadata + dependencies
+├── pyproject.toml      # Project metadata + lean runtime deps + `full` extra
 ├── uv.lock             # Exact locked dependency graph
-├── requirements.txt    # Thin -e . shim
+├── requirements.txt    # Lean pip/Vercel runtime set
+├── vercel.json         # Excludes dev/test files from the function bundle
 ├── .python-version     # Pins Python 3.12 locally
 ├── .gitignore          # Secrets (.env, secret.py, config.json) & caches
 └── README.md
 ```
 
-## ☁️ Deployment note
+## ☁️ Vercel deployment
 
-This parsing backend is **not suitable for Vercel**: its request/response payload cap (~4.5 MB) and Python cold-start/model-loading overhead do not fit document parsing. Use Railway, Render, Fly.io or Hugging Face Spaces for the API; Vercel is fine only for a thin frontend that calls it.
+The FastAPI app in `app.py` is deployed as a single Vercel Function. Vercel reads `pyproject.toml` + `uv.lock` (with `requirements.txt` as a pip fallback), so the heavy `full` extra is **not** installed in production — that is what keeps the bundle under the 500 MB limit instead of the old ~6.3 GB.
+
+Notes:
+
+* `vercel.json` excludes tests, demos and caches from the bundle. Keep it in place.
+* Uploads go to the system temp directory; static assets are resolved relative to `app.py`, so the read-only serverless filesystem is fine.
+* On Vercel, `/api/parse` completes in-request and returns the finished page snapshots. Locally it returns a `job_id` and streams pages through `/parse/{job_id}/status`. The UI accepts both.
+* OCRia-nano-1 weights are fetched by LiteParse on first OCR use. Vercel functions have limited temp space and a request timeout; for large scans or Tier 2 Docling, prefer Railway/Render/Fly.io. For the smallest cold starts, supply `GEMINI_API_KEY` for Tier 3 escalation.
 
 ## ⚖️ License
 
